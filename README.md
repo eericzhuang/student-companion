@@ -1,86 +1,129 @@
 # Workday Student Companion
 
-A Chrome extension (Manifest V3) that adds three things to your university's Workday
-Student portal while you plan next semester:
+> A browser-native planning layer for Workday Student: see schedule conflicts, instructor context, and multi-degree progress without leaving the portal.
 
-1. **Live schedule calendar** — a floating, draggable weekly calendar of your saved
-   schedule that stays visible while you use *Find Course Sections*, and flags search
-   results that conflict with courses you've already saved.
-2. **RateMyProfessors inline** — rating / difficulty / would-take-again badges next to
-   each instructor, with a click-through popover of top comments and a "not this
-   professor?" correction.
-3. **Multi-degree planner** — import each degree's requirements by pasting its catalog
-   URL (parsed with your own Claude API key), then see per-degree progress, courses
-   that overlap across degrees, and a suggested semester-by-semester layout that
-   respects prerequisites and credit caps.
+Workday Student Companion is a Chrome extension built on Manifest V3. It adds a floating weekly schedule, inline RateMyProfessors context, and a multi-degree planner to a university's Workday Student experience.
 
-Works on any `*.myworkday.com` tenant. Everything is stored locally in
-`chrome.storage.local`; the only outbound calls are to RateMyProfessors (ratings) and
-the Anthropic API (degree parsing, with your key).
+It is designed to work across `*.myworkday.com` tenants while keeping student planning data on the user's device.
 
-## How it gets your data
+## What it adds
 
-There is no student-facing Workday API, so the extension reads only what your logged-in
-browser already shows:
+| Feature | What it does |
+|---|---|
+| Live schedule calendar | Displays a draggable weekly calendar while browsing course sections and flags conflicts with saved courses. |
+| Instructor context | Adds RateMyProfessors rating, difficulty, and would-take-again indicators, with comments and a correction flow for incorrect matches. |
+| Multi-degree planning | Imports degree requirements from catalog URLs, tracks progress across degrees, identifies overlapping requirements, and suggests semester plans within prerequisites and credit caps. |
 
-- A **MAIN-world script** mirrors the JSON that Workday's own UI fetches (primary source
-  for your saved schedule and academic history).
-- **Content-script DOM scrapers** are the fallback and the source for search-result rows.
+## Architecture
 
-Both are read-only. Selectors live behind a configurable abstraction
-(`src/content/scrapers/selectors.default.json`) so per-school quirks are fixable from the
-options page without a rebuild.
+Workday does not expose a student-facing API for this use case. The extension therefore reads information already rendered or requested by the authenticated Workday session.
 
-## Build & load
+```mermaid
+flowchart TD
+    A[Workday Student page] --> B[MAIN-world fetch / XHR bridge]
+    A --> C[Content-script DOM scrapers]
+    B --> D[Extension message bridge]
+    C --> D
+    D --> E[Shared types and storage]
+    E --> F[Calendar and conflict detection]
+    E --> G[Instructor lookup]
+    E --> H[Degree planner]
+    G --> I[RateMyProfessors]
+    H --> J[Anthropic API: catalog parsing]
+```
+
+- The MAIN-world script mirrors JSON responses used by Workday's own UI for schedule and academic-history data.
+- Content-script scrapers provide fallback extraction and read course-search result rows.
+- Selector definitions are isolated in `src/content/scrapers/selectors.default.json`, allowing tenant-specific overrides without rebuilding.
+- A background message router centralizes extension storage writes.
+
+## Privacy and data flow
+
+- Schedule and planning data are stored in `chrome.storage.local`.
+- Workday access is read-only; the extension does not submit registration changes.
+- Outbound requests are limited to RateMyProfessors for instructor information and the Anthropic API for degree-catalog parsing.
+- The Anthropic key is stored locally in Chrome storage. Use a key with a spending limit and do not share the browser profile.
+- The extension reads data available to the user's existing authenticated browser session; it does not bypass Workday authentication.
+
+## Tech stack
+
+| Area | Technology |
+|---|---|
+| Extension platform | Chrome Extension Manifest V3 |
+| Language / build | TypeScript, Vite, CRXJS |
+| Content integration | MAIN-world bridge, content scripts, DOM scrapers |
+| Local persistence | `chrome.storage.local` |
+| Instructor data | RateMyProfessors |
+| Degree requirement parsing | Anthropic API |
+| Tests | Vitest |
+
+## Build and install
+
+### Requirements
+
+- Node.js and npm
+- Google Chrome
+- Access to a Workday Student tenant
+
+### Build
 
 ```bash
+git clone https://github.com/eericzhuang/student-companion.git
+cd student-companion
 npm install
-npm run build        # tsc typecheck + vite build → dist/
+npm run build
 ```
 
-Then in Chrome: `chrome://extensions` → enable **Developer mode** → **Load unpacked** →
-select the `dist/` folder. For live development use `npm run dev` and load `dist/` (CRXJS
-provides HMR).
+### Load into Chrome
+
+1. Open `chrome://extensions`.
+2. Enable **Developer mode**.
+3. Select **Load unpacked**.
+4. Choose the generated `dist/` directory.
+
+For development, run `npm run dev` and load `dist/` (CRXJS provides HMR).
+
+## First-time setup
+
+Open the extension's **Options** page (right-click the extension icon → **Options**) or use the settings control in the planner.
+
+1. **School:** select the campus used to scope RateMyProfessors lookups.
+2. **Anthropic API key:** configure the key used for degree-catalog parsing. It is stored on-device.
+3. **Future terms:** define terms and credit caps for semester planning.
+
+## Tests and manual verification
+
+Run the automated tests:
 
 ```bash
-npm test             # unit tests (time parsing, fuzzy match, planner engine, scrapers)
-node scripts/gen-icons.mjs   # regenerate icons
+npm test
 ```
 
-## First-time setup (options page)
+The test suite covers time parsing, fuzzy matching, planner logic, and scrapers.
 
-Right-click the extension icon → **Options**, or open the planner and click ⚙:
+For an end-to-end check in a supported Workday tenant:
 
-1. **School** — search your school so RMP lookups hit the right campus.
-2. **Claude API key** — from console.anthropic.com; used only for degree parsing. Stored
-   unencrypted on-device, so use a key with a spend limit.
-3. **Future terms** — add e.g. "Fall 2026" with a credit cap to drive the planner board.
+1. Open Academic History and the saved schedule so the extension can capture the relevant data.
+2. Open Find Course Sections and confirm the floating calendar reflects saved courses.
+3. Add a course and verify the calendar updates; inspect a conflicting result for its conflict indicator.
+4. Open instructor details and verify rating/comment display and the correction flow.
+5. Import two degree catalog URLs, review a parsed requirement, and inspect Progress, Overlap, and Semester Board views.
 
-## Manual end-to-end verification
+Tenant-specific page differences can be handled through **Options → Advanced** selector overrides.
 
-1. **Capture** — log into Workday, open *Academic History* once and your *saved schedule*
-   once; the planner header should show non-zero course/section counts.
-2. **Calendar** — on *Find Course Sections* the floating panel shows your schedule; drag
-   it, collapse it, reload (position persists). Add a course to your saved schedule → the
-   calendar updates. Hover a result that overlaps an existing course → red conflict badge
-   + dashed ghost block.
-3. **RMP** — result rows show rating badges; click one for comments; use "not this
-   professor?" to correct a wrong match (persists across reloads).
-4. **Planner** — import two degree URLs, edit a parsed "choose N" rule, save. Check the
-   Progress, Overlap, and Semester-board tabs.
+## Repository layout
 
-If a page isn't detected on your tenant, add selector overrides under
-**Options → Advanced**.
-
-## Layout
-
-```
+```text
 src/
   shared/      types, storage wrappers, time/meeting parsing, fuzzy matching
-  background/  message router (single storage writer), RMP client + lookup, Claude client
+  background/  message router, RMP client, Claude client
   page/        MAIN-world fetch/XHR interceptor
-  content/     bridge, page detection, scrapers, and the injected calendar/RMP UI
+  content/     bridge, page detection, scrapers, injected UI
   options/     settings page
-  planner/     degree import → review editor → progress / overlap / semester board
-test/          vitest suites (run with `npm test`)
+  planner/     degree import, review editor, progress, overlap, semester board
+test/          Vitest suites
 ```
+
+## Design focus
+
+The extension is intentionally additive: it augments the existing Workday workflow instead of replacing it. The core engineering challenge is reconciling data from page-level network responses and DOM fallbacks across tenant-specific interfaces, then presenting useful planning context without writing back to the student system.
